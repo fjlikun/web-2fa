@@ -1,0 +1,123 @@
+import type { UserCredentials, EncryptedVault } from './vault-crypto';
+import { deriveApiHash, normalizedUsername } from './vault-crypto';
+
+const CONFIG_KEY = 'web2fa.sync.config';
+
+export interface AuthResult {
+  /** true 表示用户名不存在，已自动注册；false 表示密码校验通过已登录 */
+  created: boolean;
+}
+
+export function normalizeServiceUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export function loadCredentials(): UserCredentials | null {
+  try {
+    const raw = localStorage.getItem(CONFIG_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const { serviceUrl, username, password } = parsed as Record<string, unknown>;
+    if (
+      typeof serviceUrl !== 'string' ||
+      typeof username !== 'string' ||
+      typeof password !== 'string' ||
+      !serviceUrl.trim() ||
+      !username.trim() ||
+      !password
+    ) {
+      return null;
+    }
+    return { serviceUrl: normalizeServiceUrl(serviceUrl), username, password };
+  } catch {
+    return null;
+  }
+}
+
+/** 密码按用户要求保存在本机 localStorage，绝不同步到服务端 */
+export function saveCredentials(credentials: UserCredentials): void {
+  localStorage.setItem(CONFIG_KEY, JSON.stringify(credentials));
+}
+
+export function clearCredentials(): void {
+  localStorage.removeItem(CONFIG_KEY);
+}
+
+async function authHeaders(credentials: UserCredentials): Promise<Record<string, string>> {
+  const apiHash = await deriveApiHash(credentials);
+  return {
+    'Content-Type': 'application/json',
+    'X-Username': normalizedUsername(credentials.username),
+    Authorization: `Bearer ${apiHash}`,
+  };
+}
+
+function validateUrl(credentials: UserCredentials): string {
+  const url = normalizeServiceUrl(credentials.serviceUrl);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('服务地址格式不正确');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('服务地址仅支持 http 或 https');
+  }
+  return url;
+}
+
+/** 注册或登录：用户名不存在时自动注册，存在时对比密码哈希 */
+export async function authenticate(credentials: UserCredentials): Promise<AuthResult> {
+  const url = validateUrl(credentials);
+  const apiHash = await deriveApiHash(credentials);
+  const response = await fetch(`${url}/api/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: normalizedUsername(credentials.username), password: apiHash }),
+  });
+  if (response.status === 401) throw new Error('密码与已注册用户不匹配');
+  if (!response.ok) throw new Error(`连接服务失败（HTTP ${response.status}）`);
+
+  const payload: unknown = await response.json();
+  if (!payload || typeof payload !== 'object' || typeof (payload as { created?: unknown }).created !== 'boolean') {
+    throw new Error('服务返回格式不正确');
+  }
+  return { created: (payload as { created: boolean }).created };
+}
+
+function isVault(value: unknown): value is EncryptedVault {
+  if (!value || typeof value !== 'object') return false;
+  const vault = value as Record<string, unknown>;
+  return (
+    typeof vault.iv === 'string' &&
+    typeof vault.ciphertext === 'string' &&
+    typeof vault.updatedAt === 'number' &&
+    Number.isFinite(vault.updatedAt)
+  );
+}
+
+/** 拉取整包密文；服务端返回 404 表示该用户尚无数据 */
+export async function fetchVault(credentials: UserCredentials): Promise<EncryptedVault | null> {
+  const url = validateUrl(credentials);
+  const response = await fetch(`${url}/api/vault`, { headers: await authHeaders(credentials) });
+  if (response.status === 401) throw new Error('登录已失效，请重新配置密码');
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`拉取失败（HTTP ${response.status}）`);
+
+  const payload: unknown = await response.json();
+  if (!isVault(payload)) throw new Error('远端返回格式不正确');
+  return payload;
+}
+
+/** 上传整包密文；服务端每个用户只保存一条记录 */
+export async function pushVault(credentials: UserCredentials, vault: EncryptedVault): Promise<void> {
+  const url = validateUrl(credentials);
+  const response = await fetch(`${url}/api/vault`, {
+    method: 'PUT',
+    headers: await authHeaders(credentials),
+    body: JSON.stringify(vault),
+  });
+  if (response.status === 401) throw new Error('登录已失效，请重新配置密码');
+  if (!response.ok) throw new Error(`上传失败（HTTP ${response.status}）`);
+}

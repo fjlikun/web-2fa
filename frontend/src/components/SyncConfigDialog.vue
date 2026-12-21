@@ -53,7 +53,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
       <div class="dialog-head">
         <div>
           <h2>同步配置</h2>
-          <p>服务为可选项；未配置时不会启用同步</p>
+          <p>服务为可选项；用户名不存在会自动注册，存在则校验密码</p>
         </div>
         <button class="icon-btn" title="关闭" @click="emit('close')">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -65,10 +65,10 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
       <div class="sync-explain">
         <strong>密码的两种用途</strong>
         <ol>
-          <li>保存在本机浏览器，用于派生 AES-GCM 密钥，加密每一条账户记录</li>
-          <li>与用户名一起派生哈希作为接口密码；服务端只见到该哈希，无法解密你的 2FA 数据</li>
+          <li>保存在本机浏览器，派生 AES-GCM 密钥，把整个账户列表加密成一份密文</li>
+          <li>与用户名一起派生哈希作为接口密码；服务端只保存该哈希用于注册/登录校验</li>
         </ol>
-        <span>在其他浏览器使用相同用户名和密码即可登录并同步。密码本身不会上传。</span>
+        <span>密文下载后在本机解密，再与本地逐条按更新时间对比合并。在其他浏览器使用相同用户名和密码即可登录同步。</span>
       </div>
 
       <form @submit.prevent="submit">
@@ -103,7 +103,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
         <div class="dialog-foot">
           <button v-if="config" type="button" class="btn btn-sm btn-danger-ghost" @click="emit('clear')">清除配置</button>
           <button type="button" class="btn" @click="emit('close')">取消</button>
-          <button type="submit" class="btn btn-primary">保存并连接</button>
+          <button type="submit" class="btn btn-primary">登录 / 注册并同步</button>
         </div>
       </form>
     </div>

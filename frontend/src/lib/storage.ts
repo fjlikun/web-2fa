@@ -2,6 +2,12 @@ import type { Account } from '../types';
 import { base32Decode } from './base32.ts';
 
 const STORAGE_KEY = 'web2fa.accounts.v1';
+const TOMBSTONE_KEY = 'web2fa.tombstones.v1';
+
+export interface Tombstone {
+  id: string;
+  updatedAt: number;
+}
 
 interface BackupFile {
   version: 1;
@@ -42,13 +48,26 @@ function normalize(value: unknown): Account | null {
   };
 }
 
+/** 把任意来源（备份/解密结果）的账户列表规范化 */
+export function parseAccounts(value: unknown): Account[] {
+  const list = isRecord(value) && 'accounts' in value ? value.accounts : value;
+  if (!Array.isArray(list)) throw new Error('账户数据格式不正确');
+  return list.map(normalize).filter((item): item is Account => item !== null);
+}
+
+export function parseTombstones(value: unknown): Tombstone[] {
+  const list = Array.isArray(value) ? value : [];
+  return list
+    .filter(isRecord)
+    .filter((item) => typeof item.id === 'string' && typeof item.updatedAt === 'number')
+    .map((item) => ({ id: item.id as string, updatedAt: item.updatedAt as number }));
+}
+
 export function loadAccounts(): Account[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map(normalize).filter((item): item is Account => item !== null);
+    return parseAccounts(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -62,6 +81,24 @@ export function saveAccounts(accounts: Account[]): void {
   }
 }
 
+export function loadTombstones(): Tombstone[] {
+  try {
+    const raw = localStorage.getItem(TOMBSTONE_KEY);
+    if (!raw) return [];
+    return parseTombstones(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveTombstones(tombstones: Tombstone[]): void {
+  try {
+    localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(tombstones));
+  } catch (error) {
+    console.warn('[web-2fa] 无法写入墓碑', error);
+  }
+}
+
 export function exportBackup(accounts: Account[]): string {
   const backup: BackupFile = {
     version: 1,
@@ -72,10 +109,7 @@ export function exportBackup(accounts: Account[]): string {
 }
 
 export function importBackup(json: string): Account[] {
-  const parsed: unknown = JSON.parse(json);
-  const list = isRecord(parsed) ? parsed.accounts : parsed;
-  if (!Array.isArray(list)) throw new Error('备份文件中没有账户列表');
-  return list.map(normalize).filter((item): item is Account => item !== null);
+  return parseAccounts(JSON.parse(json));
 }
 
 export function createId(): string {

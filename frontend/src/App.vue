@@ -5,20 +5,29 @@ import AddAccountDialog from './components/AddAccountDialog.vue';
 import SyncConfigDialog from './components/SyncConfigDialog.vue';
 import { useNow } from './composables/useNow';
 import type { UserCredentials } from './lib/vault-crypto';
+import { decryptVault, encryptVault, mergeVaults, type VaultPlaintext } from './lib/vault-crypto';
 import {
-  checkConnection,
+  authenticate,
   clearCredentials,
-  fetchRecords,
+  fetchVault,
   loadCredentials,
-  mergeRecords,
-  pushAccounts,
-  pushDeleted,
+  pushVault,
   saveCredentials,
 } from './lib/sync';
-import { createId, exportBackup, importBackup, loadAccounts, saveAccounts } from './lib/storage';
+import {
+  createId,
+  exportBackup,
+  importBackup,
+  loadAccounts,
+  loadTombstones,
+  saveAccounts,
+  saveTombstones,
+  type Tombstone,
+} from './lib/storage';
 import type { Account, AccountDraft } from './types';
 
 const accounts = ref<Account[]>(loadAccounts());
+const tombstones = ref<Tombstone[]>(loadTombstones());
 const now = useNow();
 const dialogOpen = ref(false);
 const configOpen = ref(false);
@@ -31,8 +40,19 @@ const credentials = ref<UserCredentials | null>(loadCredentials());
 const syncStatus = ref<SyncStatus>(credentials.value ? 'ok' : 'off');
 const syncNote = ref('');
 
-// 本地列表始终落盘；同步只在用户操作时显式触发
+// 本地列表始终落盘；启用同步后任何变更都延迟上传整包密文
 watch(accounts, (list) => saveAccounts(list), { deep: true });
+watch(tombstones, (list) => saveTombstones(list), { deep: true });
+
+let pushTimer: number | undefined;
+function schedulePush() {
+  if (!credentials.value) return;
+  if (pushTimer !== undefined) window.clearTimeout(pushTimer);
+  pushTimer = window.setTimeout(() => {
+    void pushLocal();
+  }, 600);
+}
+watch([accounts, tombstones], schedulePush, { deep: true });
 
 const sortedAccounts = computed(() => [...accounts.value].sort((a, b) => a.createdAt - b.createdAt));
 
@@ -50,48 +70,45 @@ function markSyncError(error: unknown) {
   showToast(`同步失败：${(error as Error).message}`);
 }
 
-async function pushChanged(account: Account) {
+/** 把当前完整数据（账户 + 墓碑）加密成一个包上传 */
+async function pushLocal() {
   if (!credentials.value) return;
   try {
-    await pushAccounts([account], credentials.value);
+    const payload: VaultPlaintext = { accounts: accounts.value, tombstones: tombstones.value };
+    const vault = await encryptVault(payload, credentials.value);
+    await pushVault(credentials.value, vault);
     syncStatus.value = 'ok';
-    syncNote.value = '已上传该条记录';
+    syncNote.value = '已同步到服务端';
   } catch (error) {
     markSyncError(error);
   }
 }
 
-async function pushRemoved(id: string) {
-  if (!credentials.value) return;
-  try {
-    await pushDeleted(id, credentials.value);
-    syncStatus.value = 'ok';
-    syncNote.value = '删除已同步';
-  } catch (error) {
-    markSyncError(error);
-  }
-}
-
-/** 拉取远端 → 按每条 updatedAt 合并解密 → 回写本地并推送合并结果 */
+/** 拉取整包 → 解密 → 解密后逐条按 updatedAt 对比合并 → 回写本地并推送合并结果 */
 async function syncNow(silent = false) {
   if (!credentials.value) return;
   syncStatus.value = 'syncing';
   syncNote.value = '正在同步…';
   try {
-    const remote = await fetchRecords(credentials.value);
-    const merged = await mergeRecords(accounts.value, remote, credentials.value);
+    const vault = await fetchVault(credentials.value);
+    let remote: VaultPlaintext | null = null;
+    if (vault) remote = await decryptVault(vault, credentials.value);
+
+    const merged = mergeVaults(accounts.value, tombstones.value, remote);
     const changed =
-      merged.length !== accounts.value.length ||
-      merged.some((account, index) => account !== accounts.value[index]);
+      merged.accounts.length !== accounts.value.length ||
+      merged.accounts.some((item, index) => item !== accounts.value[index]) ||
+      merged.tombstones.length !== tombstones.value.length;
 
     if (changed) {
-      accounts.value = merged;
+      accounts.value = merged.accounts;
+      tombstones.value = merged.tombstones;
       await nextTick();
     }
-    await pushAccounts(merged, credentials.value);
+    await pushLocal();
 
     syncStatus.value = 'ok';
-    syncNote.value = `已同步 ${merged.length} 条记录`;
+    syncNote.value = `已同步 ${merged.accounts.length} 条记录`;
     if (!silent) showToast('同步完成');
   } catch (error) {
     markSyncError(error);
@@ -100,13 +117,13 @@ async function syncNow(silent = false) {
 
 async function saveConfig(creds: UserCredentials) {
   syncStatus.value = 'syncing';
-  syncNote.value = '正在验证服务…';
+  syncNote.value = '正在连接服务…';
   try {
-    await checkConnection(creds);
+    const result = await authenticate(creds);
     saveCredentials(creds);
     credentials.value = creds;
     configOpen.value = false;
-    showToast('同步配置已保存');
+    showToast(result.created ? '账号已注册，正在同步' : '登录成功，正在同步');
     await syncNow(true);
   } catch (error) {
     markSyncError(error);
@@ -144,13 +161,11 @@ function handleSave(draft: AccountDraft) {
     if (target) {
       Object.assign(target, draft);
       target.updatedAt = Date.now();
-      void pushChanged(target);
     }
     showToast('账户已更新');
   } else {
     const created: Account = { ...draft, id: createId(), createdAt: Date.now(), updatedAt: Date.now() };
     accounts.value.push(created);
-    void pushChanged(created);
     showToast('账户已添加');
   }
   closeDialog();
@@ -161,7 +176,10 @@ function removeAccount(id: string) {
   if (!target) return;
   if (!window.confirm(`确定删除「${target.label}」吗？此操作不可撤销。`)) return;
   accounts.value = accounts.value.filter((item) => item.id !== id);
-  void pushRemoved(id);
+  const existing = tombstones.value.find((item) => item.id === id);
+  const updatedAt = Date.now();
+  if (existing) existing.updatedAt = updatedAt;
+  else tombstones.value.push({ id, updatedAt });
   showToast('账户已删除');
 }
 
@@ -191,23 +209,14 @@ async function handleImport(event: Event) {
       return;
     }
     const existing = new Set(accounts.value.map((item) => item.id));
-    const added: Account[] = [];
+    let added = 0;
     for (const account of imported) {
       if (existing.has(account.id)) continue;
-      const fresh = { ...account, updatedAt: Date.now() };
-      accounts.value.push(fresh);
-      added.push(fresh);
+      accounts.value.push({ ...account, updatedAt: Date.now() });
       existing.add(account.id);
+      added += 1;
     }
-    if (added.length > 0 && credentials.value) {
-      try {
-        await pushAccounts(added, credentials.value);
-        syncStatus.value = 'ok';
-      } catch (error) {
-        markSyncError(error);
-      }
-    }
-    showToast(added.length > 0 ? `已导入 ${added.length} 个账户` : '账户已存在，无需导入');
+    showToast(added > 0 ? `已导入 ${added} 个账户` : '账户已存在，无需导入');
   } catch (error) {
     showToast(`导入失败：${(error as Error).message}`);
   } finally {
@@ -272,7 +281,7 @@ onMounted(() => {
       </svg>
       <div class="warning-body">
         <strong>清除浏览器数据会删除全部账户和同步密码</strong>
-        <span>远端密文会保留，但密码只存于本机，丢失后无法解密还原。请离线保存账户备份与密码。</span>
+        <span>远端整包密文会保留，但密码只存于本机，丢失后无法解密还原。请离线保存账户备份与密码。</span>
       </div>
       <div class="warning-actions">
         <button class="btn btn-sm btn-warning" @click="handleExport">导出备份</button>
@@ -305,7 +314,7 @@ onMounted(() => {
     </div>
 
     <div class="notice">
-      <strong>安全提示</strong> · 本机账户列表以明文保存在 localStorage；启用同步后每条账户独立加密上传，密钥由你设置的密码派生且只存于此浏览器。服务端只收到用户名与密码的哈希，无法解密 2FA 数据。验证码基于 RFC 6238，需要安全上下文（localhost 或 HTTPS）。
+      <strong>安全提示</strong> · 本机账户列表以明文保存在 localStorage；启用同步后整个账户列表会被加密成一份密文上传，服务端只保存这一份密文与密码哈希。下载后在本机解密，再按每条记录的更新时间逐条对比合并。服务端无法解密你的 2FA 数据。验证码基于 RFC 6238，需要安全上下文（localhost 或 HTTPS）。
     </div>
   </div>
 

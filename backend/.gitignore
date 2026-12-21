@@ -1,0 +1,6 @@
+data/
+*.db
+*.db-journal
+node_modules/
+*.local
+.DS_Store
