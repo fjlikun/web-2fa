@@ -164,6 +164,77 @@ button:disabled {
   border-color: #d97706;
 }
 
+/* ---------- 同步状态与配置弹窗 ---------- */
+
+.sync-indicator {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.sync-indicator.is-ok {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14);
+}
+
+.sync-indicator.is-syncing {
+  background: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.14);
+}
+
+.sync-indicator.is-error {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+}
+
+.sync-explain {
+  margin-bottom: 20px;
+  padding: 13px 15px;
+  border: 1px solid #c7d2fe;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.sync-explain strong {
+  color: var(--accent-hover);
+}
+
+.sync-explain ol {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.password-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.password-row input {
+  flex: 1;
+}
+
+.warning-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.btn-danger-ghost {
+  border-color: #fecaca;
+  color: var(--danger);
+}
+
+.btn-danger-ghost:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
 .section-title {
   display: flex;
   align-items: baseline;
@@ -636,6 +707,11 @@ button:disabled {
 
   .btn-warning {
     margin-left: 36px;
+  }
+
+  .warning-actions {
+    width: 100%;
+    padding-left: 36px;
   }
 
   .field-row {

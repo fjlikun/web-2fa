@@ -16,7 +16,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** 容错解析：跳过损坏或旧版格式的条目 */
 function normalize(value: unknown): Account | null {
   if (!isRecord(value)) return null;
-  const { id, issuer, label, secret, algorithm, digits, period, createdAt } = value;
+  const { id, issuer, label, secret, algorithm, digits, period, createdAt, updatedAt } = value;
 
   if (typeof id !== 'string' || typeof label !== 'string' || typeof secret !== 'string') return null;
   if (!label.trim() || !secret.trim()) return null;
@@ -38,6 +38,7 @@ function normalize(value: unknown): Account | null {
     digits: typeof digits === 'number' && digits >= 6 && digits <= 10 ? Math.floor(digits) : 6,
     period: typeof period === 'number' && period >= 1 && period <= 120 ? Math.floor(period) : 30,
     createdAt: typeof createdAt === 'number' ? createdAt : Date.now(),
+    updatedAt: typeof updatedAt === 'number' ? updatedAt : Date.now(),
   };
 }
 
