@@ -1,0 +1,83 @@
+import type { Account } from '../types';
+import { base32Decode } from './base32.ts';
+
+const STORAGE_KEY = 'web2fa.accounts.v1';
+
+interface BackupFile {
+  version: 1;
+  exportedAt: string;
+  accounts: Account[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 容错解析：跳过损坏或旧版格式的条目 */
+function normalize(value: unknown): Account | null {
+  if (!isRecord(value)) return null;
+  const { id, issuer, label, secret, algorithm, digits, period, createdAt } = value;
+
+  if (typeof id !== 'string' || typeof label !== 'string' || typeof secret !== 'string') return null;
+  if (!label.trim() || !secret.trim()) return null;
+
+  try {
+    base32Decode(secret);
+  } catch {
+    return null;
+  }
+
+  const validAlgorithm = algorithm === 'SHA-256' || algorithm === 'SHA-512' ? algorithm : 'SHA-1';
+
+  return {
+    id,
+    issuer: typeof issuer === 'string' ? issuer.trim() : '',
+    label: label.trim(),
+    secret: secret.toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, ''),
+    algorithm: validAlgorithm,
+    digits: typeof digits === 'number' && digits >= 6 && digits <= 10 ? Math.floor(digits) : 6,
+    period: typeof period === 'number' && period >= 1 && period <= 120 ? Math.floor(period) : 30,
+    createdAt: typeof createdAt === 'number' ? createdAt : Date.now(),
+  };
+}
+
+export function loadAccounts(): Account[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalize).filter((item): item is Account => item !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function saveAccounts(accounts: Account[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(accounts));
+  } catch (error) {
+    console.warn('[web-2fa] 无法写入本地存储', error);
+  }
+}
+
+export function exportBackup(accounts: Account[]): string {
+  const backup: BackupFile = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    accounts,
+  };
+  return JSON.stringify(backup, null, 2);
+}
+
+export function importBackup(json: string): Account[] {
+  const parsed: unknown = JSON.parse(json);
+  const list = isRecord(parsed) ? parsed.accounts : parsed;
+  if (!Array.isArray(list)) throw new Error('备份文件中没有账户列表');
+  return list.map(normalize).filter((item): item is Account => item !== null);
+}
+
+export function createId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return `acc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
