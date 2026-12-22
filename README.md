@@ -32,7 +32,19 @@ web-2fa/
 | `frontend/` + `backend/` | 前后端分离，本机或自建服务器 | `npm start`（后端）+ `npm run dev`（前端） |
 | `cloudflare-pages/` | 前后端一体，同源部署 | Wrangler 构建后部署到 Cloudflare Pages，D1 数据库 |
 
-两者的数据格式、加密协议与业务规则完全一致，可互相同步；后者的部署与复用说明见 [cloudflare-pages/README.md](cloudflare-pages/README.md)。
+两者的数据格式、加密协议与业务规则完全一致，可互相同步；`cloudflare-pages/` 工程的代码复用关系见 [cloudflare-pages/README.md](cloudflare-pages/README.md)。
+
+## 部署方式（推荐 Cloudflare Pages）
+
+**推荐 [Cloudflare Pages 部署](docs/deploy-cloudflare-pages.md)**：前后端同源、原生 HTTPS、D1 托管数据库、推送即自动部署，无需维护服务器与后台进程。仓库已内置 GitHub Actions，配置好两个 Secret 后 push 即可上线。
+
+如需部署在自有服务器（或只在本机离线使用），见 [自建服务器部署（nginx + systemd）](docs/deploy-selfhosted.md)：前端 `npm run build` 后把 `dist/` 交给 nginx，后端以 systemd 常驻运行并同源反代 `/api/`。
+
+| 场景 | 选择 |
+|---|---|
+| 跨设备同步、希望免运维 | **Cloudflare Pages + D1**（推荐） |
+| 必须用自有服务器 / 内网 | nginx + systemd 自建部署 |
+| 仅本机使用、不跨设备同步 | 只部署前端静态文件，后端不用启动 |
 
 ## 安装与运行
 
@@ -130,7 +142,9 @@ DATABASE_URL="postgresql://user:pass@127.0.0.1:5432/web2fa" npm start
 - [架构与同步设计](docs/architecture.md) — 目录结构、TOTP 实现、整包加密与逐条合并流程、API 接口
 - [数据库选型与切换](docs/database.md) — 框架对比、配置串、表结构、注册登录
 - [安全设计](docs/security.md) — 零知识边界、密钥派生、风险与缓解、部署建议
-- [Cloudflare Pages 部署版](cloudflare-pages/README.md) — 一体化工程、D1 配置、本地开发与部署步骤、GitHub Actions 自动部署与 D1 绑定校验
+- [Cloudflare Pages 部署指南（推荐）](docs/deploy-cloudflare-pages.md) — 本地开发、手动部署、GitHub Actions、Secrets/Token 权限、D1 绑定校验
+- [自建服务器部署（nginx + systemd）](docs/deploy-selfhosted.md) — 前端静态托管、后端进程守护、同源反代与运维要点
+- [Cloudflare Pages 工程说明](cloudflare-pages/README.md) — 代码复用关系、目录结构、安全与验证记录
 
 ## 验证
 
