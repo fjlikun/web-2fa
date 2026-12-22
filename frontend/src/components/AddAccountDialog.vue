@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { Account, AccountDraft, TotpAlgorithm } from '../types';
 import { base32Decode } from '../lib/base32';
 import { parseOtpAuthUri } from '../lib/otpauth';
+import QrScanPanel from './QrScanPanel.vue';
 
 const props = defineProps<{
   initial?: Account | null;
@@ -13,7 +14,7 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-type Mode = 'manual' | 'uri';
+type Mode = 'manual' | 'uri' | 'qr';
 
 const mode = ref<Mode>('manual');
 const issuer = ref('');
@@ -43,10 +44,11 @@ watch(
   { immediate: true },
 );
 
-function parseUri() {
+/** 把 otpauth URI（来自粘贴或二维码）解析后回填表单 */
+function applyUri(value: string) {
   error.value = '';
   try {
-    const draft = parseOtpAuthUri(uri.value);
+    const draft = parseOtpAuthUri(value);
     issuer.value = draft.issuer;
     label.value = draft.label;
     secret.value = draft.secret;
@@ -57,6 +59,10 @@ function parseUri() {
   } catch (caught) {
     error.value = (caught as Error).message;
   }
+}
+
+function parseUri() {
+  applyUri(uri.value);
 }
 
 function submit() {
@@ -107,6 +113,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
       <div v-if="!isEdit" class="tabs">
         <button class="tab" :class="{ active: mode === 'manual' }" @click="mode = 'manual'">手动输入密钥</button>
         <button class="tab" :class="{ active: mode === 'uri' }" @click="mode = 'uri'">粘贴 otpauth URI</button>
+        <button class="tab" :class="{ active: mode === 'qr' }" @click="mode = 'qr'">扫描二维码</button>
       </div>
 
       <div v-if="mode === 'uri' && !isEdit">
@@ -123,6 +130,8 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
           <button class="btn btn-sm" @click="parseUri">解析 URI</button>
         </div>
       </div>
+
+      <QrScanPanel v-if="mode === 'qr' && !isEdit" @decode="applyUri" />
 
       <p v-if="error" class="form-error">{{ error }}</p>
 
