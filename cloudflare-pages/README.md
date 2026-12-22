@@ -66,6 +66,73 @@ npm run typecheck:functions
 - D1 binding 名为 `DB`，Functions 中通过 `env.DB` 访问；Pages 项目中不再需要 CORS（同源）。
 - 换数据库名时需同步修改 `wrangler.toml` 的 `database_name` 与 package.json 脚本中的迁移参数。
 
+## GitHub Actions 自动部署
+
+仓库已内置 `.github/workflows/deploy-cloudflare-pages.yml`：推送到 `main` 且改动涉及 `cloudflare-pages/` 时自动执行 **安装依赖 → Functions/前端类型检查与构建 → 校验 D1 绑定 → 应用远程迁移 → 确保 Pages 项目存在 → 部署 Pages → 验证部署后的绑定**。也可在 GitHub Actions 页面手动触发（`workflow_dispatch`）。
+
+CI 使用 **Node.js 22**：Wrangler 4.x 要求至少 Node 22.19.0，Node 20 会在版本检查阶段直接失败。本地开发也建议同样版本。
+
+Pages 项目在 CI 中**幂等创建**（`pages project list` 检查，不存在则 `pages project create web-2fa --production-branch main`）。虽然 Wrangler 文档说交互模式下 `pages deploy` 可同时创建项目，但**非交互 CI 环境不会自动创建**，必须显式建，否则报 `The Pages project "web-2fa" does not exist`。
+
+> `*.pages.dev` 域名全局唯一。若项目名 `web-2fa` 已被其他 Cloudflare 用户占用，Cloudflare 会分配带随机后缀的域名，形如 `web-2fa-xxxx.pages.dev`。此时 `web-2fa.pages.dev` 可能是别人的站点；实际地址以 Cloudflare Dashboard 的部署详情页或 workflow 日志中 `wrangler production url` 输出为准。
+
+### 需要配置的 Secrets
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加：
+
+| Secret | 获取位置 | 用途 |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | Cloudflare 控制台 → My Profile → API Tokens → Create Token | Wrangler 查询 D1、执行迁移、部署 Pages 的凭据 |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 控制台右侧栏 Account ID，或 `npx wrangler whoami` | 指定部署到哪个账户 |
+
+`GITHUB_TOKEN` 由 GitHub 自动提供，workflow 中声明 `contents: read`、`deployments: write` 权限，无需手动创建。
+
+### Token 权限在哪里设置（常见困惑）
+
+创建 Token 页面上半部分的 **Policies** 是**模板列表**，不是单项权限列表。截图里那些 `Edit zone DNS`、`Edit Cloudflare Workers`、`Read all resources` 都是预设模板；单项权限要选择模板 **Start from scratch** 后，才在页面下方的 **Permissions** 区域逐项添加。
+
+推荐两种做法：
+
+1. **基于模板补充**：选 `Edit Cloudflare Workers`（含 `Workers Scripts: Write`、`Workers KV Storage: Write` 等），再点 **Add more** 补上 Pages 和 D1 权限；
+2. **完全自定义**：选 **Start from scratch**，然后逐项添加下面的三条。
+
+需要的权限（新旧名称对照，Dashboard 不同版本显示不同）：
+
+| 用途 | 权限项 | 级别 |
+|---|---|---|
+| 创建/部署 Pages 项目 | `Cloudflare Pages`（新版角色名 `Pages`） | Edit / Write |
+| 部署 Pages Functions | `Workers Scripts` | Edit / Write |
+| 查询 D1、应用 migration | `D1` | Edit / Write |
+
+> `Edit Cloudflare Workers` 模板本身**不含 Pages 和 D1 权限**（官方模板清单只有 Workers Routes / Scripts / KV / Tail / R2 等），所以必须额外补 `Pages` 和 `D1`，否则 CI 会在查询 D1 或创建 Pages 项目时报权限错误。
+>
+> `Read all resources` 模板虽然权限多，但**全是只读**，无法部署，不要用。
+
+账户资源范围（Account resources）限制到目标账户即可；不要使用 Global API Key。
+
+验证 Token 是否有效：
+
+```bash
+curl "https://api.cloudflare.com/client/v4/user/tokens/verify" \
+  -H "Authorization: Bearer <你的TOKEN>"
+```
+
+该接口只验证 token 有效性与状态，具体权限是否够要靠首次 CI 运行确认。
+
+### database_id 的自动校验机制
+
+CI 不信任 `wrangler.toml` 里手写的 ID，流程如下：
+
+1. 读取配置中的 `database_name`；
+2. 用 `wrangler d1 info "<database_name>" --json` 查询云端真实 UUID，失败则回退到 `wrangler d1 list --json` 按名称匹配；
+3. 比对配置里的 `database_id`：一致则通过；不一致或仍是占位符，会在**当前 runner 的工作副本中**自动替换为真实 UUID（不提交回仓库），并输出 warning；
+4. 迁移与部署都基于修正后的配置执行；
+5. 部署完成后请求 `<部署地址>/api/health`，断言返回 `{"ok":true,...,"database":"d1"}`。该接口在 `env.DB` 缺失时返回 503，因此这一步能验证**部署产物上的绑定确实可用**，而不只是配置文件写对。
+
+因此仓库里 `database_id` 可以长期保留占位符 `REPLACE_WITH_YOUR_D1_DATABASE_ID`——只要 `database_name` 正确且云端库已创建，CI 会自动解析。若希望本地也免填，可把占位符一次性替换为真实 ID 提交，行为一致。
+
+> 换数据库名时仍需同步改 `database_name` 与 package.json 的迁移参数；CI 校验以 `database_name` 为准，写错名字会导致查不到库而失败。
+
 ## 安全说明
 
 - 服务端只见：用户名、43 位 API 哈希、一份 AES-GCM 密文、一个版本号；没有原始密码、加密密钥或账户明文。

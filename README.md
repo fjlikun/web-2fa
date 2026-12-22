@@ -130,7 +130,7 @@ DATABASE_URL="postgresql://user:pass@127.0.0.1:5432/web2fa" npm start
 - [架构与同步设计](docs/architecture.md) — 目录结构、TOTP 实现、整包加密与逐条合并流程、API 接口
 - [数据库选型与切换](docs/database.md) — 框架对比、配置串、表结构、注册登录
 - [安全设计](docs/security.md) — 零知识边界、密钥派生、风险与缓解、部署建议
-- [Cloudflare Pages 部署版](cloudflare-pages/README.md) — 一体化工程、D1 配置、本地开发与部署步骤
+- [Cloudflare Pages 部署版](cloudflare-pages/README.md) — 一体化工程、D1 配置、本地开发与部署步骤、GitHub Actions 自动部署与 D1 绑定校验
 
 ## 验证
 
