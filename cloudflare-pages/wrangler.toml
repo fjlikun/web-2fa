@@ -1,0 +1,11 @@
+name = "web-2fa"
+# 必须保留这一行，且位于 [[d1_databases]] 之前：
+# wrangler 靠它识别这是 Pages 项目，缺失时 D1 绑定会被静默忽略。
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "web-2fa"
+# 部署前替换为你的 D1 数据库 ID（npx wrangler d1 create web-2fa 会返回）
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

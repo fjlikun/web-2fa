@@ -1,0 +1,27 @@
+{
+  "name": "web-2fa-cloudflare-pages",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck:functions": "tsc --noEmit -p tsconfig.functions.json",
+    "cf:dev": "wrangler pages dev ./dist",
+    "cf:deploy": "wrangler pages deploy ./dist",
+    "db:migrate:local": "wrangler d1 migrations apply web-2fa --local",
+    "db:migrate:remote": "wrangler d1 migrations apply web-2fa --remote"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7",
+    "vue-tsc": "^3.4.4",
+    "wrangler": "^4.176.2"
+  }
+}

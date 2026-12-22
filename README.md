@@ -18,11 +18,21 @@
 
 ```
 web-2fa/
-├── frontend/    # Vite 6 + Vue 3 + TypeScript 前端
-├── backend/     # Node HTTP + Knex 后端（默认 SQLite，可切 PostgreSQL）
-├── docs/        # 架构、数据库、安全设计文档
+├── frontend/          # Vite 6 + Vue 3 + TypeScript 前端
+├── backend/           # Node HTTP + Knex 后端（默认 SQLite，可切 PostgreSQL）
+├── cloudflare-pages/  # 前后端一体化部署版：Pages Functions + D1
+├── docs/              # 架构、数据库、安全设计文档
 └── README.md
 ```
+
+两种部署形态：
+
+| 目录 | 形态 | 运行方式 |
+|---|---|---|
+| `frontend/` + `backend/` | 前后端分离，本机或自建服务器 | `npm start`（后端）+ `npm run dev`（前端） |
+| `cloudflare-pages/` | 前后端一体，同源部署 | Wrangler 构建后部署到 Cloudflare Pages，D1 数据库 |
+
+两者的数据格式、加密协议与业务规则完全一致，可互相同步；后者的部署与复用说明见 [cloudflare-pages/README.md](cloudflare-pages/README.md)。
 
 ## 安装与运行
 
@@ -120,6 +130,7 @@ DATABASE_URL="postgresql://user:pass@127.0.0.1:5432/web2fa" npm start
 - [架构与同步设计](docs/architecture.md) — 目录结构、TOTP 实现、整包加密与逐条合并流程、API 接口
 - [数据库选型与切换](docs/database.md) — 框架对比、配置串、表结构、注册登录
 - [安全设计](docs/security.md) — 零知识边界、密钥派生、风险与缓解、部署建议
+- [Cloudflare Pages 部署版](cloudflare-pages/README.md) — 一体化工程、D1 配置、本地开发与部署步骤
 
 ## 验证
 

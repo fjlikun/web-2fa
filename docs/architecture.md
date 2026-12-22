@@ -177,3 +177,17 @@ web-2fa/                          # 仓库根
 - **应用内备份**：「导出备份」把账户列表导出为 JSON（`{version, exportedAt, accounts}`）；「导入」按 `id` 去重合并，同 `id` 不覆盖。
 - **同步密码**：不会包含在账户备份 JSON 中，需要用户另行离线保存。
 - 由于密码只存本机，清除浏览器数据后即使远端密文仍在，也无法解密——因此界面有常驻高亮警示，并提供「导出备份」快捷入口。
+
+## 9. Cloudflare Pages 部署变体
+
+仓库根目录的 `cloudflare-pages/` 是前后端一体化的独立工程：前端源码复制自 `frontend/src`（仅把同步地址改为支持同源留空），后端从 `node:http` + Knex 改写为 Pages Functions + D1，接口路径与业务规则完全一致。
+
+| 层 | 分离版 | Pages 版 |
+|---|---|---|
+| 前端 | `frontend/`（Vite 6 + Vue 3） | 同源前端，复制复用 |
+| API | `backend/index.mjs`（Node HTTP，:8787） | `functions/api/*.ts` 的 `onRequest*` |
+| 数据库 | Knex → SQLite / PostgreSQL（`DATABASE_URL`） | D1（`wrangler.toml` 的 `DB` binding） |
+| 表结构 | `users` / `vaults` | 完全一致，`migrations/0001_init.sql` |
+| CORS | `*` | 不需要（同源） |
+
+关键配置：`pages_build_output_dir` 必须在 `[[d1_databases]]` 之前，否则 D1 绑定被静默忽略。部署、迁移与验证步骤见 [cloudflare-pages/README.md](../cloudflare-pages/README.md)。
