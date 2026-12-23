@@ -46,7 +46,11 @@ jobs:
 
       - name: Build frontend
         working-directory: frontend
-        # build = vue-tsc --noEmit && vite build，产物在 frontend/dist/
+        # build = vue-tsc --noEmit && vite build，产物在 frontend/dist/。
+        # 构建时把 ALTARE_SERVER_NAME 注入默认服务地址（https://<域名>）；
+        # 域名留空则前端服务地址留空，运行时走同源 /api/*。
+        env:
+          VITE_SYNC_SERVICE_URL: ${{ vars.ALTARE_SERVER_NAME != '' && format('https://{0}', vars.ALTARE_SERVER_NAME) || '' }}
         run: npm ci && npm run build
 
       - name: Assemble release bundle
@@ -76,8 +80,10 @@ jobs:
           echo "SSH target: $SSH_USER@$SSH_HOST:$SSH_PORT"
           if [ -n "${SERVER_NAME:-}" ]; then
             echo "Web endpoint: https://$SERVER_NAME (nginx 精确绑定该域名)"
+            echo "Sync service URL (build-injected): https://$SERVER_NAME"
           else
             echo "Web endpoint: :$WEB_PORT (未配置域名，nginx 使用 _ + default_server)"
+            echo "Sync service URL (build-injected): (empty, same-origin /api/)"
           fi
           if [ -n "${DATABASE_URL:-}" ]; then
             echo "Database: PostgreSQL"

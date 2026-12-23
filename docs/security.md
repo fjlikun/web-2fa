@@ -80,4 +80,4 @@ encKey  =               PBKDF2(password, "web2fa-enc:" + lower(username), 210000
 1. 仅在个人设备 / 可信网络运行后端；对公网暴露时前端必须用 HTTPS，并在反向代理层加 TLS、限流与访问控制；
 2. 后端监听默认 `0.0.0.0:8787`（可用 `PORT` 修改），按需用防火墙限制来源；
 3. 定期备份 `backend/data/web2fa.db`（或 PostgreSQL 库），并同时离线保存各用户的同步密码，否则备份无法解密；
-4. 前端为纯静态产物 `frontend/dist/`，部署到任何静态服务器时需保证 HTTPS，且服务地址配置指向可达的后端。
+4. 前端为纯静态产物 `frontend/dist/`，部署到任何静态服务器时需保证 HTTPS；同源反代时服务地址留空即用当前站点，构建时也可通过 `sync.config.json` / `VITE_SYNC_SERVICE_URL` 固化默认后端地址，页面仍可手动覆盖。

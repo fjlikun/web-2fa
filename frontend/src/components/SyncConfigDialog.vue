@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
 import type { UserCredentials } from '../lib/vault-crypto';
+import { currentOrigin, defaultServiceUrl, normalizeServiceUrl } from '../lib/sync';
 
 const props = defineProps<{
   config: UserCredentials | null;
@@ -12,7 +13,9 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const serviceUrl = ref(props.config?.serviceUrl ?? 'http://127.0.0.1:8787');
+const builtInUrl = defaultServiceUrl();
+const currentSite = currentOrigin();
+const serviceUrl = ref(props.config?.serviceUrl ?? builtInUrl);
 const username = ref(props.config?.username ?? '');
 const password = ref(props.config?.password ?? '');
 const showPassword = ref(false);
@@ -20,9 +23,18 @@ const error = ref('');
 
 function submit() {
   error.value = '';
-  if (!serviceUrl.value.trim()) {
-    error.value = '请填写服务地址';
-    return;
+  const url = normalizeServiceUrl(serviceUrl.value);
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        error.value = '服务地址仅支持 http 或 https';
+        return;
+      }
+    } catch {
+      error.value = '服务地址格式不正确';
+      return;
+    }
   }
   if (!username.value.trim()) {
     error.value = '请填写用户名（建议使用邮箱）';
@@ -33,7 +45,7 @@ function submit() {
     return;
   }
   emit('save', {
-    serviceUrl: serviceUrl.value.trim().replace(/\/+$/, ''),
+    serviceUrl: url,
     username: username.value.trim(),
     password: password.value,
   });
@@ -73,8 +85,22 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 
       <form @submit.prevent="submit">
         <div class="field">
-          <label for="sync-url">服务地址</label>
-          <input id="sync-url" v-model="serviceUrl" placeholder="http://127.0.0.1:8787" autocomplete="off" spellcheck="false" />
+          <label for="sync-url">服务地址（留空使用当前站点）</label>
+          <input
+            id="sync-url"
+            v-model="serviceUrl"
+            :placeholder="currentSite || '留空即使用当前站点'"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <p class="field-hint">
+            <template v-if="builtInUrl">
+              构建默认：<code>{{ builtInUrl }}</code>；留空则使用当前站点 <code>{{ currentSite }}</code>（同源 /api/）。
+            </template>
+            <template v-else>
+              当前站点：<code>{{ currentSite }}</code>；同源部署无需额外配置，留空即可，连接其它后端时可手动填写。
+            </template>
+          </p>
         </div>
 
         <div class="field">

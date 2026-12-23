@@ -10,7 +10,7 @@
 - **二维码解析**：上传二维码图片（也可拖入图片或 Ctrl+V 粘贴截图），在本机解码出配置链接并自动回填表单
 - 6 位验证码实时生成与刷新，30 秒周期倒计时进度条（剩余 5 秒变红），一键复制
 - 账户编辑 / 删除、JSON 备份导出与导入
-- **可选同步**：自设服务地址、用户名、密码；用户名不存在自动注册，存在则校验密码
+- **可选同步**：同源部署自动使用当前站点域名（Altare 构建时注入 `ALTARE_SERVER_NAME`），也可手动填写服务地址；用户名不存在自动注册，存在则校验密码
 - 同步采用整包 AES-GCM 加密，下载解密后按每条记录的更新时间逐条合并，删除用墓碑同步
 - 响应式布局，桌面与手机自适应
 
@@ -19,20 +19,24 @@
 ```
 web-2fa/
 ├── frontend/          # Vite 6 + Vue 3 + TypeScript 前端
+│   └── sync.config.json  # 构建时默认服务地址（留空 = 同源当前站点）
 ├── backend/           # Node HTTP + Knex 后端（默认 SQLite，可切 PostgreSQL）
 ├── cloudflare-pages/  # 前后端一体化部署版：Pages Functions + D1
-├── docs/              # 架构、数据库、安全设计文档
+│   └── sync.config.json  # 同上，默认留空
+├── deploy-altare.sh   # Altare 沙箱部署脚本
+├── docs/              # 架构、数据库、安全与部署文档
 └── README.md
 ```
 
-两种部署形态：
+三种部署形态：
 
-| 目录 | 形态 | 运行方式 |
-|---|---|---|
-| `frontend/` + `backend/` | 前后端分离，本机或自建服务器 | `npm start`（后端）+ `npm run dev`（前端） |
-| `cloudflare-pages/` | 前后端一体，同源部署 | Wrangler 构建后部署到 Cloudflare Pages，D1 数据库 |
+| 形态 | 目录 | 运行方式 | 服务地址来源 |
+|---|---|---|---|
+| Cloudflare Pages（推荐） | `cloudflare-pages/` | Pages Functions + D1，同源部署 | 自动取浏览器访问域名，无需配置 |
+| Altare 沙箱 | `frontend/` + `backend/` | nginx 同源反代 + `deploy-altare.sh` | CI 构建时注入 `ALTARE_SERVER_NAME` |
+| 自建服务器 / 本机开发 | `frontend/` + `backend/` | nginx + systemd，或 Vite dev | 构建配置或页面手动填写；留空走同源 |
 
-两者的数据格式、加密协议与业务规则完全一致，可互相同步；`cloudflare-pages/` 工程的代码复用关系见 [cloudflare-pages/README.md](cloudflare-pages/README.md)。
+各形态的数据格式、加密协议与业务规则完全一致，可互相同步；`cloudflare-pages/` 工程的代码复用关系见 [cloudflare-pages/README.md](cloudflare-pages/README.md)。
 
 ## 部署方式（推荐 Cloudflare Pages）
 
@@ -43,6 +47,7 @@ web-2fa/
 | 场景 | 选择 |
 |---|---|
 | 跨设备同步、希望免运维 | **Cloudflare Pages + D1**（推荐） |
+| 使用 Altare 沙箱 | [Altare SSH 部署](docs/deploy-altare.md)（nginx 同源反代，自动发布） |
 | 必须用自有服务器 / 内网 | nginx + systemd 自建部署 |
 | 仅本机使用、不跨设备同步 | 只部署前端静态文件，后端不用启动 |
 
@@ -97,13 +102,29 @@ npm run dev
 
 | 字段 | 说明 |
 |---|---|
-| 服务地址 | 例如 `http://127.0.0.1:8787` |
+| 服务地址 | 同源部署留空即可（自动使用当前站点域名）；连接独立后端时手动填写完整 URL，**默认不硬编码 `127.0.0.1:8787`** |
 | 用户名 | 建议使用邮箱；不存在会自动注册，存在则校验密码 |
 | 密码 | 用户自设；**只保存在本机浏览器，不同步**。用它派生加密密钥与接口密码 |
 
 保存后会先注册/登录，再自动执行一次完整同步：拉取整包密文 → 本机解密 → 与本地逐条按更新时间合并 → 重新加密上传。之后每次增删改都会延迟约 600ms 自动上传。
 
 在其他浏览器/设备上用**相同的服务地址、用户名、密码**登录，即可拉取同一份密文并解密还原。
+
+### 默认服务地址（构建时配置）
+
+两个前端工程都有 `sync.config.json`，`serviceUrl` 会在 `npm run build` 时由 Vite 注入产物，优先级为：
+
+1. 环境变量 `VITE_SYNC_SERVICE_URL`（供 CI 按部署域名覆盖）
+2. `sync.config.json` 中的 `serviceUrl`
+3. 留空：运行时走同源 `/api/*`，即当前浏览器访问域名
+
+因此 **Cloudflare Pages 无需填写服务地址**，Altare CI 构建时自动注入 `https://${ALTARE_SERVER_NAME}`，本地开发默认留空（如需连接本机独立后端，手动在弹窗填写即可）。同一份 `dist/` 换域名需重新构建，但用户仍可在弹窗中临时覆盖。
+
+Altare 手动部署时构建命令示例：
+
+```bash
+cd frontend && VITE_SYNC_SERVICE_URL="https://xxx.go.altare.global" npm run build
+```
 
 ### 4. 环境变量
 
@@ -143,6 +164,7 @@ DATABASE_URL="postgresql://user:pass@127.0.0.1:5432/web2fa" npm start
 - [数据库选型与切换](docs/database.md) — 框架对比、配置串、表结构、注册登录
 - [安全设计](docs/security.md) — 零知识边界、密钥派生、风险与缓解、部署建议
 - [Cloudflare Pages 部署指南（推荐）](docs/deploy-cloudflare-pages.md) — 本地开发、手动部署、GitHub Actions、Secrets/Token 权限、D1 绑定校验
+- [Altare 沙箱部署](docs/deploy-altare.md) — 无 systemd 容器、nginx 同源反代、SSH 自动发布、`ALTARE_SERVER_NAME` 注入默认服务地址
 - [自建服务器部署（nginx + systemd）](docs/deploy-selfhosted.md) — 前端静态托管、后端进程守护、同源反代与运维要点
 - [Cloudflare Pages 工程说明](cloudflare-pages/README.md) — 代码复用关系、目录结构、安全与验证记录
 

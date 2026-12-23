@@ -51,7 +51,9 @@ bash deploy-altare.sh status                                                # �
 
 仓库已内置 [`.github/workflows/deploy-altare.yml`](../.github/workflows/deploy-altare.yml)：推送到 `main` 且改动涉及 `frontend/`、`backend/`、`deploy-altare.sh` 或该 workflow 时触发，也可手动触发。与 Pages workflow 的触发路径和并发组完全隔离，互不干扰。
 
-流程：`checkout → setup-node 22 → 前端 npm ci && npm run build → 打包 dist+backend 源码 → scp 到沙箱 → 沙箱执行 deploy-altare.sh deploy → 公开地址健康检查（失败仅告警）`。
+流程：`checkout → setup-node 22 → 前端 npm ci && npm run build（构建时把 ALTARE_SERVER_NAME 注入默认服务地址）→ 打包 dist+backend 源码 → scp 到沙箱 → 沙箱执行 deploy-altare.sh deploy → 公开地址健康检查（失败仅告警）`。
+
+构建时前端读取 `frontend/sync.config.json` 的 `serviceUrl`，而 CI 用 `VITE_SYNC_SERVICE_URL=https://${ALTARE_SERVER_NAME}` 覆盖它并写进 `dist/`。因此打开页面后「同步配置」的服务地址默认是 `ALTARE_SERVER_NAME` 对应的 HTTPS 域名，只需填写用户名和密码；若 `ALTARE_SERVER_NAME` 留空，则默认地址也留空，运行时走同源 `/api/*`。
 
 ### 需要配置的 Secrets 与 Variables
 
@@ -64,7 +66,7 @@ bash deploy-altare.sh status                                                # �
 | `ALTARE_SSH_USER` | Secret | 是 | `root` | SSH 用户 |
 | `ALTARE_SSH_KEY` | Secret | 是 | 私钥全文 | CI 登录沙箱的私钥 |
 | `ALTARE_WEB_PORT` | Variable | 是 | `25826` | nginx 对外监听端口 |
-| `ALTARE_SERVER_NAME` | Variable | 否 | `xxx.go.altare.global` | 域名；留空则 nginx 用 `_` + `default_server` |
+| `ALTARE_SERVER_NAME` | Variable | 否 | `xxx.go.altare.global` | 域名；留空则 nginx 用 `_` + `default_server`；非空时 CI 构建注入为前端默认同步服务地址 `https://<域名>` |
 | `ALTARE_DATABASE_URL` | Secret | 否 | `postgresql://user:pass@host:5432/web2fa` | PostgreSQL 连接串；留空走默认 SQLite |
 
 workflow 只强校验前五项（SSH 四项 + WEB_PORT）。域名和数据库串均可省略：`ALTARE_SERVER_NAME` 留空时不做公开地址验证；`ALTARE_DATABASE_URL` 留空时后端用 SQLite。用 Variables 存端口和域名是因为它们非敏感、便于在界面查看；数据库串含密码必须放 Secrets。
@@ -91,7 +93,8 @@ CI 使用 Node 22（与 Pages workflow 一致）；沙箱系统自带的 Node �
 
 ```bash
 cd web-2fa
-(cd frontend && npm ci && npm run build)   # 先构建，产物在 frontend/dist/
+# 先构建，产物在 frontend/dist/；把 ALTARE_SERVER_NAME 注入为默认服务地址
+(cd frontend && npm ci && VITE_SYNC_SERVICE_URL="https://xxx.go.altare.global" npm run build)
 STAGE=$(mktemp -d)
 mkdir -p "$STAGE/backend"
 cp -r frontend/dist "$STAGE/dist"
@@ -135,6 +138,7 @@ ss -lntp | grep -E '25826|8787'
 | 数据库连不上（配了 pg） | 检查 `.env.runtime` 中的连接串是否正确、pg 是否允许沙箱 IP；status 只回显模式不显示串，需登录沙箱查看 |
 | 后端日志 `self-signed certificate` | 未启用 CA 证书校验，或证书与当前数据库不匹配。确认 `deploy-altare/web-2fa.crt` 与该库一致（控制台 **Download certificate**），发布后 `.env.runtime` 应含 `PGSSLROOTCERT`。临时降级可把 `ALTARE_DATABASE_URL` 的 `sslmode=require` 改为 `sslmode=no-verify`（仍走 TLS 但不校验证书链），不推荐长期使用 |
 | 后端日志 `password authentication failed for user` | `ALTARE_DATABASE_URL` 中的密码与数据库当前密码不一致。从 Altare 控制台 **Storage → Postgres → Overview** 或 `altr postgres url <db>` 重新获取完整连接串（重置密码会使旧密码立即失效） |
+| 「同步配置」里的服务地址不对 | 服务地址在构建时固化：检查 GitHub Variable `ALTARE_SERVER_NAME` 是否更新并重跑部署；手动部署则需带 `VITE_SYNC_SERVICE_URL="https://<域名>" npm run build`。留空时走同源 `/api/*` |
 | 验证码不生成 / 同步报 Web Crypto 错 | 没有走 HTTPS；配置了域名却仍用 http 访问，或控制台未为端口绑定 HTTPS 名称 |
 | CI 报 SSH 认证失败 | 检查 `ALTARE_SSH_KEY` 私钥格式（含首尾 `-----BEGIN...END-----`）与团队公钥是否匹配 |
 

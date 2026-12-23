@@ -12,6 +12,7 @@ web-2fa/                          # 仓库根
 │   ├── index.html
 │   ├── package.json / package-lock.json
 │   ├── tsconfig.json / tsconfig.node.json / vite.config.ts
+│   ├── sync.config.json          # 构建时默认服务地址（默认留空 = 同源当前站点）
 │   └── src/
 │       ├── main.ts               # 应用入口，挂载 Vue
 │       ├── App.vue               # 主界面与同步编排
@@ -107,6 +108,8 @@ web-2fa/                          # 仓库根
 `storage.ts` 的 `normalize()` 对读入数据逐条容错解析：跳过损坏条目、校验 Base32 合法性、为缺失字段补默认值。因此即使 `localStorage` 被人工篡改，也不会导致应用崩溃。
 
 ## 6. 同步模型：整包加密 + 解密后逐条对比
+
+服务地址默认**不硬编码本地地址**，优先级为：构建时环境变量 `VITE_SYNC_SERVICE_URL`（Altare CI 注入 `https://${ALTARE_SERVER_NAME}`）→ `sync.config.json` 的 `serviceUrl` → 留空（运行时按当前浏览器域名走同源 `/api/*`）。Cloudflare Pages 与 nginx 同源反代部署均无需额外配置；用户已保存的配置优先于构建默认值。
 
 ### 5.1 为什么是「整包」
 

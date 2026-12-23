@@ -12,6 +12,16 @@ export function normalizeServiceUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+/** 构建时由 sync.config.json 或 VITE_SYNC_SERVICE_URL 注入的默认服务地址；空串表示同源 */
+export function defaultServiceUrl(): string {
+  return typeof __DEFAULT_SERVICE_URL__ === 'string' ? normalizeServiceUrl(__DEFAULT_SERVICE_URL__) : '';
+}
+
+/** 浏览器当前访问的站点根地址；同源部署时即为 API 服务地址 */
+export function currentOrigin(): string {
+  return typeof window === 'undefined' ? '' : normalizeServiceUrl(window.location.origin);
+}
+
 export function loadCredentials(): UserCredentials | null {
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
@@ -54,7 +64,7 @@ async function authHeaders(credentials: UserCredentials): Promise<Record<string,
 
 function validateUrl(credentials: UserCredentials): string {
   const url = normalizeServiceUrl(credentials.serviceUrl);
-  // 留空表示同源部署（Cloudflare Pages）：/api/... 相对路径
+  // 留空表示同源部署：走 /api/... 相对路径，即当前浏览器访问地址
   if (!url) return '';
   let parsed: URL;
   try {

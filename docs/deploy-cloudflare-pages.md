@@ -16,7 +16,7 @@ npm run build              # 前端类型检查 + 构建到 dist/
 npm run cf:dev             # 启动 Pages 本地预览，默认 http://localhost:8788
 ```
 
-页面右上角「同步配置」中，服务地址**留空**即使用同源 API；填写用户名与密码后自动注册/登录并开始同步。
+页面右上角「同步配置」中**无需填写服务地址**：`cloudflare-pages/sync.config.json` 默认为空，服务地址自动取浏览器当前访问的 Pages 域名（同源 `/api/*`）；填写用户名与密码后自动注册/登录并开始同步。若需连接其它独立后端，可在弹窗中手动覆盖。
 
 单独检查 Functions 类型：
 

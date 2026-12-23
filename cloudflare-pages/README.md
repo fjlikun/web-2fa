@@ -11,8 +11,10 @@
 | 部分 | 复用情况 |
 |---|---|
 | `../frontend/src/**` | **整体复制复用**。TOTP、Base32、otpauth 解析、二维码解码、整包加解密、逐条合并、UI 组件均未改动 |
-| `src/lib/sync.ts` | 在此基础上适配：服务地址留空时使用 `/api/...` 同源相对路径 |
-| `src/components/SyncConfigDialog.vue` | 服务地址提示改为「留空表示当前站点」 |
+| `sync.config.json` | 构建时默认服务地址配置，默认留空（同源当前 Pages 站点，无需额外配置） |
+| `vite.config.ts` | 读取 `sync.config.json`（支持 `VITE_SYNC_SERVICE_URL` 覆盖），构建时注入 `__DEFAULT_SERVICE_URL__` |
+| `src/lib/sync.ts` | 在此基础上适配：服务地址留空时使用 `/api/...` 同源相对路径，并导出 `defaultServiceUrl()` / `currentOrigin()` |
+| `src/components/SyncConfigDialog.vue` | 默认值取构建注入地址或留空，并提示当前站点域名 |
 | 后端业务规则 | 复用：用户名规范化、自动注册/密码校验、API 哈希格式、密文格式校验、每用户一条记录、时间戳语义 |
 | 后端运行层 | **重写**：`node:http` → Pages Functions 的 `onRequest*`；Knex + better-sqlite3/pg → D1 `env.DB.prepare().bind()`；`DATABASE_URL` → `wrangler.toml` 的 D1 binding；CORS 移除 |
 | 表结构 | 复用：`users` / `vaults` 两表字段与根版本一致 |
@@ -46,7 +48,7 @@ npm run build              # 前端类型检查 + 构建到 dist/
 npm run cf:dev             # 启动 Pages 本地预览，默认 http://localhost:8788
 ```
 
-页面右上角「同步配置」中，服务地址**留空**即使用同源 API；填写用户名与密码后自动注册/登录并开始同步。单独检查 Functions 类型用 `npm run typecheck:functions`。完整部署步骤见 [docs/deploy-cloudflare-pages.md](../docs/deploy-cloudflare-pages.md)。
+页面右上角「同步配置」中**不需要配置服务地址**：默认使用浏览器当前访问的 Pages 域名（同源 `/api/*`），只填用户名与密码即可同步。单独检查 Functions 类型用 `npm run typecheck:functions`。完整部署步骤见 [docs/deploy-cloudflare-pages.md](../docs/deploy-cloudflare-pages.md)。
 
 ## 安全说明
 

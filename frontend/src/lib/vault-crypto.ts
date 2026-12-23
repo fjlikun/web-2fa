@@ -5,7 +5,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export interface UserCredentials {
-  /** 后端服务根地址，例如 http://127.0.0.1:8787 */
+  /** 后端服务根地址；留空表示当前浏览器所在站点（同源 /api/*） */
   serviceUrl: string;
   username: string;
   /** 用户自设密码：仅存于本机，用于派生加密密钥与接口密码 */

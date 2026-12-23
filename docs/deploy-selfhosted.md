@@ -82,7 +82,7 @@ sudo nginx -t && sudo systemctl reload nginx
 两个必须注意的点：
 
 1. **必须 HTTPS**。`localhost` 之外，Web Crypto（TOTP 的 HMAC 与 AES 加解密）只在安全上下文可用；用 http 打开域名会直接失效。
-2. **服务地址无需在构建时写死**。API 地址是运行时在页面「同步配置」里填的，同一份 `dist/` 换域名不用重新打包。采用上面的同源反代后，服务地址填 `https://2fa.example.com`。
+2. **服务地址无需在构建时写死**。默认留空即走同源 `/api/*`（当前站点域名），也可在 `frontend/sync.config.json` 写入 `serviceUrl` 或用 `VITE_SYNC_SERVICE_URL` 在构建时固化默认值；页面「同步配置」中仍可手动覆盖。采用上面的同源反代后无需填写即可同步，同一份 `dist/` 换域名不用重新打包。
 
 ## 二、部署后端
 
@@ -149,7 +149,7 @@ curl https://2fa.example.com/api/health
 # 经过 nginx 反代应返回同样的 JSON
 ```
 
-浏览器打开站点，在「同步配置」填写服务地址 `https://2fa.example.com`、用户名、自设密码，保存后会自动注册/登录并执行一次完整同步。另用一台设备以相同三项登录，能拉到同一份密文即部署成功。
+浏览器打开站点，在「同步配置」中服务地址留空（默认即当前站点 `https://2fa.example.com`），填写用户名、自设密码，保存后会自动注册/登录并执行一次完整同步。另用一台设备以相同用户名与密码登录，能拉到同一份密文即部署成功。
 
 ## 三、环境变量
 
@@ -179,4 +179,4 @@ curl https://2fa.example.com/api/health
 | `/api/health` 经 nginx 返回 502 | 后端未启动或端口不符；查 `systemctl status web2fa` 与 `ss -lntp \| grep 8787` |
 | 后端启动报数据库错误 | 检查 `data/` 目录权限是否属于 `web2fa` |
 | `npm ci` 编译 `better-sqlite3` 失败 | 安装 `build-essential python3 make`，或改用 PostgreSQL 配置串 |
-| 换了域名后同步失败 | 页面「同步配置」里的服务地址仍是旧域名，改成新域名即可，无需重新 build |
+| 换了域名后同步失败 | 若构建时通过 `sync.config.json` / `VITE_SYNC_SERVICE_URL` 写死了旧域名，需重新 build；未写死时留空即可用新域名同源同步 |
