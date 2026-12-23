@@ -49,6 +49,8 @@
 
 SQLite 模式下，启动时会 `mkdirSync(..., {recursive: true})` 自动创建数据库所在目录；PostgreSQL 模式下假定数据库与权限已由运维准备好。
 
+PostgreSQL 使用自签名/私有 CA 证书时，可设置 `PGSSLROOTCERT=<CA 证书路径>` 启用严格 TLS 校验：后端会把连接串解析为对象并附加 `ssl: { ca, rejectUnauthorized: true }`，避免连接串中的 `sslmode=require` 覆盖显式 `ssl` 配置；不设置时保持原串行为（由 `pg-connection-string` 自行解析 `sslmode`）。
+
 `GET /api/health` 的响应字段 `database` 会回报当前实际使用的方言（`sqlite` / `postgres`），便于核对配置是否生效。
 
 ### 2.1 切换到 PostgreSQL 的示例

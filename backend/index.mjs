@@ -17,7 +17,8 @@ import knexFactory from 'knex';
  * - 未设置或空：默认 sqlite:./data/web2fa.db
  * - sqlite:<文件路径>：SQLite（相对路径相对本文件目录）
  * - postgres://... 或 postgresql://...：PostgreSQL
- * 两个驱动（sqlite3 / pg）都需安装，运行时按配置串选择其一。
+ *   可选 PGSSLROOTCERT=<CA 证书路径>：对自签名/私有 CA 的 PostgreSQL 启用严格 TLS 证书校验。
+ * 两个驱动（better-sqlite3 / pg）都需安装，运行时按配置串选择其一。
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,7 +47,22 @@ export function parseDatabaseConfig(rawUrl) {
     };
   }
   if (/^postgres(ql)?:\/\//i.test(value)) {
-    return { client: 'pg', connection: value, label: 'postgres' };
+    const caFile = (process.env.PGSSLROOTCERT || '').trim();
+    if (!caFile) return { client: 'pg', connection: value, label: 'postgres' };
+
+    // 设置了 PGSSLROOTCERT 时走严格证书校验：
+    // 必须把连接串拆成对象再附加 ssl.ca，否则 pg-connection-string 会把
+    // sslmode=require 解析成 ssl:{}，覆盖掉 ca / rejectUnauthorized。
+    const url = new URL(value);
+    const connection = {
+      host: url.hostname,
+      port: Number(url.port || 5432),
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      database: decodeURIComponent(url.pathname.replace(/^\//, '')),
+      ssl: { ca: fs.readFileSync(caFile, 'utf8'), rejectUnauthorized: true },
+    };
+    return { client: 'pg', connection, label: 'postgres' };
   }
   throw new Error('DATABASE_URL 仅支持 sqlite:<文件路径> 或 postgres://<连接串>');
 }

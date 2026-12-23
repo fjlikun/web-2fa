@@ -1,0 +1,152 @@
+name: Deploy Altare Sandbox
+
+# 推送到 main 且改动 frontend/ / backend/ 或部署脚本时，
+# 构建前端并把发布包通过 SSH 推送到 Altare 沙箱，由沙箱端 deploy-altare.sh 安装依赖、重启服务并校验。
+# 注意：GitHub 只从默认分支 main 加载 workflow 定义，因此本文件需同步存在于 main；
+# 实际执行时 checkout 的是触发分支的代码。与 Cloudflare Pages workflow 互不干扰。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - 'deploy-altare.sh'
+      - '.github/workflows/deploy-altare.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: altare-sandbox-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SSH_HOST: ${{ secrets.ALTARE_SSH_HOST }}
+      SSH_PORT: ${{ secrets.ALTARE_SSH_PORT }}
+      SSH_USER: ${{ secrets.ALTARE_SSH_USER }}
+      WEB_PORT: ${{ vars.ALTARE_WEB_PORT }}
+      SERVER_NAME: ${{ vars.ALTARE_SERVER_NAME }}
+      DATABASE_URL: ${{ secrets.ALTARE_DATABASE_URL }}
+      APP_ROOT: /srv/web-2fa
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        # build = vue-tsc --noEmit && vite build，产物在 frontend/dist/
+        run: npm ci && npm run build
+
+      - name: Assemble release bundle
+        # 只打包源码与前端产物，不含 node_modules / data。
+        # 后端依赖在沙箱内 npm ci（better-sqlite3 原生模块须在目标机编译），
+        # 数据库 data/ 留在沙箱本地不覆盖。
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d)"
+          mkdir -p "$STAGE/backend"
+          cp -r frontend/dist "$STAGE/dist"
+          cp backend/index.mjs backend/package.json backend/package-lock.json "$STAGE/backend/"
+          cp deploy-altare.sh "$STAGE/"
+          cp deploy-altare/web-2fa.crt "$STAGE/"
+          tar -czf web2fa-release.tgz -C "$STAGE" .
+          ls -lh web2fa-release.tgz
+
+      - name: Validate required configuration
+        # 必填：SSH 四项 + WEB_PORT。可选：SERVER_NAME（域名）、DATABASE_URL（pg，留空走 SQLite）。
+        run: |
+          for key in SSH_HOST SSH_PORT SSH_USER WEB_PORT; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::缺少配置 $key：请在仓库 Secrets/Variables 中配置 ALTARE_$key（WEB_PORT 用 Variables，SSH_* 用 Secrets）"
+              exit 1
+            fi
+          done
+          echo "SSH target: $SSH_USER@$SSH_HOST:$SSH_PORT"
+          if [ -n "${SERVER_NAME:-}" ]; then
+            echo "Web endpoint: https://$SERVER_NAME (nginx 精确绑定该域名)"
+          else
+            echo "Web endpoint: :$WEB_PORT (未配置域名，nginx 使用 _ + default_server)"
+          fi
+          if [ -n "${DATABASE_URL:-}" ]; then
+            echo "Database: PostgreSQL"
+          else
+            echo "Database: SQLite (未配置 ALTARE_DATABASE_URL)"
+          fi
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.ALTARE_SSH_KEY }}
+
+      - name: Upload bundle to sandbox
+        run: |
+          set -uo pipefail
+          mkdir -p ~/.ssh
+          echo "----- CI 加载的 SSH key 指纹（应与本机 id_ed25519_altare.pub 一致）-----"
+          ssh-add -l || echo "::warning::ssh-agent 中没有加载任何密钥，请检查 ALTARE_SSH_KEY"
+          SCAN_ERR="$(mktemp)"
+          if ! ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts 2>"$SCAN_ERR"; then
+            echo "----- ssh-keyscan stderr -----"
+            cat "$SCAN_ERR"
+            head -n 10 "$SCAN_ERR" | grep -v '^$' | sed 's/^/::error::/' || true
+            echo "::error::无法连接 Altare SSH 主机 $SSH_HOST:$SSH_PORT，请核对 ALTARE_SSH_HOST/PORT 与沙箱状态"
+            exit 1
+          fi
+          SCP_ERR="$(mktemp)"
+          if ! scp -P "$SSH_PORT" -o StrictHostKeyChecking=accept-new \
+            web2fa-release.tgz "$SSH_USER@$SSH_HOST:/tmp/web2fa-release.tgz" 2>"$SCP_ERR"; then
+            echo "----- scp stderr -----"
+            cat "$SCP_ERR"
+            head -n 15 "$SCP_ERR" | grep -v '^$' | sed 's/^/::error::/' || true
+            echo "::error::发布包上传失败：请确认新公钥已加入 Altare 团队、ALTARE_SSH_KEY 为对应私钥、SSH 用户 $SSH_USER 正确"
+            exit 1
+          fi
+          echo "发布包已上传"
+
+      - name: Deploy on sandbox
+        # 沙箱端脚本负责：补齐 nginx/自启、装依赖、写配置、reload、重启后端、健康检查。
+        # tar 解压只覆盖 dist/ 与 backend 源码文件，不动 backend/data/ 数据库。
+        # DATABASE_URL 用 base64 传递，避免连接串中的 & ? / 等字符被 shell 破坏。
+        run: |
+          set -euo pipefail
+          DB_B64="$(printf '%s' "${DATABASE_URL:-}" | base64 -w0)"
+          ssh -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" \
+            "mkdir -p ${APP_ROOT} && \
+             tar -xzf /tmp/web2fa-release.tgz -C ${APP_ROOT} && \
+             chmod +x ${APP_ROOT}/deploy-altare.sh && \
+             WEB_PORT=${WEB_PORT} SERVER_NAME='${SERVER_NAME}' DATABASE_URL_B64='${DB_B64}' \
+               PG_CA_CERT='${APP_ROOT}/web-2fa.crt' \
+               bash ${APP_ROOT}/deploy-altare.sh deploy"
+
+      - name: Verify public endpoint
+        # 公开地址验证：仅配置了域名时执行；失败仅告警，不阻断沙箱内已通过的校验。
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          if [ -z "${SERVER_NAME:-}" ]; then
+            echo "未配置域名，跳过公开地址验证（沙箱内本机与反代健康检查已通过）"
+            exit 0
+          fi
+          CODE=""
+          for i in 1 2 3 4 5; do
+            CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://${SERVER_NAME}/api/health" 2>/dev/null || echo 000)"
+            [ "$CODE" = "200" ] && break
+            sleep 5
+          done
+          if [ "$CODE" = "200" ]; then
+            echo "公开端点验证通过：https://${SERVER_NAME}/api/health"
+          else
+            echo "::warning::公开地址健康检查返回 HTTP ${CODE}（沙箱内已通过）。请确认 Altare 控制台已把端口 ${WEB_PORT} 绑定 HTTPS 名称 ${SERVER_NAME}。"
+          fi
