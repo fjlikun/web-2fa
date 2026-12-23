@@ -19,7 +19,7 @@
 
 ## 二、控制台准备（一次性）
 
-1. 创建沙箱，记下 Overview 页给出的 SSH 命令，例如 `ssh root@xxx.go.altare.global -p 25506`。
+1. 若还没有 Altare 账号，可通过[邀请链接注册](https://console.altare.gg/register?ref=VFCRXW)；然后创建沙箱，记下 Overview 页给出的 SSH 命令，例如 `ssh root@xxx.go.altare.global -p 25506`。
 2. **Network → Add port**，分配一个对外端口（本文用 `25826`），并在同页为它添加 HTTPS 名称（如 `xxx.go.altare.global`）。证书由平台自动签发。
 3. 把公钥加入团队（Team → Settings → SSH keys，或 `altr keys add`），确保 CI 能用私钥登录。
 4. 若用 Altare 托管 PostgreSQL：在 **Storage → Postgres → <你的库> → Overview** 复制连接串，并点 **Download certificate** 下载 CA 证书，覆盖仓库中的 `deploy-altare/web-2fa.crt`（发布包会自动带上它，用于严格 TLS 校验）。
