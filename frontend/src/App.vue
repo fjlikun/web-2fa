@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AccountCard from './components/AccountCard.vue';
 import AddAccountDialog from './components/AddAccountDialog.vue';
 import SyncConfigDialog from './components/SyncConfigDialog.vue';
@@ -15,13 +15,14 @@ import {
   saveCredentials,
 } from './lib/sync';
 import {
+  buildExport,
   createId,
-  exportBackup,
-  importBackup,
   loadAccounts,
   loadTombstones,
+  parseImport,
   saveAccounts,
   saveTombstones,
+  type ImportExportFormat,
   type Tombstone,
 } from './lib/storage';
 import type { Account, AccountDraft } from './types';
@@ -183,37 +184,71 @@ function removeAccount(id: string) {
   showToast('账户已删除');
 }
 
-function handleExport() {
+type MenuKind = 'import' | 'export';
+const openMenu = ref<MenuKind | null>(null);
+const importInput = ref<HTMLInputElement | null>(null);
+const pendingImportFormat = ref<ImportExportFormat>('json');
+
+function toggleMenu(kind: MenuKind) {
+  openMenu.value = openMenu.value === kind ? null : kind;
+}
+
+function closeMenus() {
+  openMenu.value = null;
+}
+
+function startImport(format: ImportExportFormat) {
+  pendingImportFormat.value = format;
+  closeMenus();
+  importInput.value?.click();
+}
+
+function onDocumentClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target && !target.closest('.split-btn')) closeMenus();
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeMenus();
+}
+
+function handleExport(format: ImportExportFormat = 'json') {
+  closeMenus();
   if (accounts.value.length === 0) {
     showToast('暂无账户可导出');
     return;
   }
-  const blob = new Blob([exportBackup(accounts.value)], { type: 'application/json;charset=utf-8' });
+  const result = buildExport(accounts.value, format);
+  const blob = new Blob([result.content], { type: result.mime });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `web-2fa-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  link.download = result.filename;
   link.click();
   URL.revokeObjectURL(url);
-  showToast('备份已导出');
+  showToast(format === 'otpauth' ? 'otpauth 链接列表已导出' : '备份已导出');
 }
 
 async function handleImport(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
+  const format = pendingImportFormat.value;
   try {
-    const imported = importBackup(await file.text());
+    const imported = parseImport(await file.text(), format);
     if (imported.length === 0) {
-      showToast('备份中没有有效账户');
+      showToast('文件中没有有效账户');
       return;
     }
-    const existing = new Set(accounts.value.map((item) => item.id));
+    const existingIds = new Set(accounts.value.map((item) => item.id));
+    const existingKeys = new Set(accounts.value.map((item) => `${item.issuer}|${item.label}|${item.secret}`));
     let added = 0;
     for (const account of imported) {
-      if (existing.has(account.id)) continue;
+      const key = `${account.issuer}|${account.label}|${account.secret}`;
+      if (existingIds.has(account.id) || existingKeys.has(key)) continue;
       accounts.value.push({ ...account, updatedAt: Date.now() });
-      existing.add(account.id);
+      existingIds.add(account.id);
+      existingKeys.add(key);
       added += 1;
     }
     showToast(added > 0 ? `已导入 ${added} 个账户` : '账户已存在，无需导入');
@@ -225,7 +260,14 @@ async function handleImport(event: Event) {
 }
 
 onMounted(() => {
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeydown);
   if (credentials.value) void syncNow(true);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('click', onDocumentClick);
+  document.removeEventListener('keydown', onDocumentKeydown);
 });
 </script>
 
@@ -252,19 +294,59 @@ onMounted(() => {
           同步配置
           <span class="sync-indicator" :class="`is-${syncStatus}`" />
         </button>
-        <label class="btn">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
-          </svg>
-          导入
-          <input type="file" accept="application/json,.json" hidden @change="handleImport" />
-        </label>
-        <button class="btn" @click="handleExport">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" />
-          </svg>
-          导出备份
-        </button>
+        <div class="split-btn">
+          <button type="button" class="btn split-main" title="默认导入 JSON 备份；点击右侧倒三角切换格式" @click="startImport('json')">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
+            </svg>
+            导入
+          </button>
+          <button type="button" class="btn split-caret" title="选择导入格式" @click="toggleMenu('import')">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <input
+            ref="importInput"
+            type="file"
+            :accept="pendingImportFormat === 'otpauth' ? '.txt,text/plain,.uri' : '.json,application/json'"
+            hidden
+            @change="handleImport"
+          />
+          <div v-if="openMenu === 'import'" class="dropdown-menu">
+            <button type="button" class="dropdown-item" @click="startImport('json')">
+              <strong>JSON 备份 (.json)</strong>
+              <span>本应用完整备份，含账户 ID 与元数据</span>
+            </button>
+            <button type="button" class="dropdown-item" @click="startImport('otpauth')">
+              <strong>otpauth 链接列表 (.txt)</strong>
+              <span>每行一个 otpauth://totp 链接，兼容常见验证器导出</span>
+            </button>
+          </div>
+        </div>
+        <div class="split-btn">
+          <button type="button" class="btn split-main" title="默认导出 JSON 备份；点击右侧倒三角切换格式" @click="handleExport('json')">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 21V9" /><path d="m7 14 5-5 5 5" /><path d="M5 3h14" />
+            </svg>
+            导出备份
+          </button>
+          <button type="button" class="btn split-caret" title="选择导出格式" @click="toggleMenu('export')">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div v-if="openMenu === 'export'" class="dropdown-menu">
+            <button type="button" class="dropdown-item" @click="handleExport('json')">
+              <strong>JSON 备份 (.json)</strong>
+              <span>完整账户数据，仅建议本应用恢复使用</span>
+            </button>
+            <button type="button" class="dropdown-item" @click="handleExport('otpauth')">
+              <strong>otpauth 链接列表 (.txt)</strong>
+              <span>每行一条链接，可导入其他 TOTP 验证器</span>
+            </button>
+          </div>
+        </div>
         <button class="btn btn-primary" @click="openAdd">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M12 5v14M5 12h14" />
@@ -284,7 +366,7 @@ onMounted(() => {
         <span>远端整包密文会保留，但密码只存于本机，丢失后无法解密还原。请离线保存账户备份与密码。</span>
       </div>
       <div class="warning-actions">
-        <button class="btn btn-sm btn-warning" @click="handleExport">导出备份</button>
+        <button class="btn btn-sm btn-warning" @click="handleExport('json')">导出备份</button>
       </div>
     </div>
 

@@ -467,6 +467,76 @@ button:disabled {
   font-size: 12px;
 }
 
+/* ---------- 导入 / 导出格式下拉 ---------- */
+
+.split-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.split-btn > .btn {
+  border-radius: 0;
+}
+
+.split-btn > .split-main {
+  border-radius: 10px 0 0 10px;
+  margin-right: -1px;
+}
+
+.split-btn > .split-caret {
+  border-radius: 0 10px 10px 0;
+  padding: 9px 9px;
+}
+
+.split-btn > .btn:hover {
+  z-index: 1;
+}
+
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 268px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dropdown-item {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text);
+}
+
+.dropdown-item:hover {
+  background: var(--surface-soft);
+}
+
+.dropdown-item strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dropdown-item span {
+  font-size: 11px;
+  color: var(--text-soft);
+  line-height: 1.4;
+}
+
 /* ---------- 空状态 ---------- */
 
 .empty {
@@ -694,6 +764,19 @@ button:disabled {
   .toolbar .btn {
     flex: 1;
     justify-content: center;
+  }
+
+  .toolbar .split-btn {
+    flex: 1 1 calc(50% - 4px);
+    display: inline-flex;
+  }
+
+  .toolbar .split-btn > .btn {
+    flex: none;
+  }
+
+  .toolbar .split-btn > .split-main {
+    flex: 1;
   }
 
   .warning-banner {

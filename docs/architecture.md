@@ -22,8 +22,8 @@ web-2fa/                          # 仓库根
 │       ├── lib/
 │       │   ├── base32.ts         # RFC 4648 Base32 解码
 │       │   ├── totp.ts           # RFC 6238 TOTP 生成
-│       │   ├── otpauth.ts        # otpauth:// URI 解析（拒绝 HOTP）
-│       │   ├── storage.ts        # localStorage 仓储 + 备份导入导出 + 墓碑
+│       │   ├── otpauth.ts        # otpauth:// URI 解析与序列化（拒绝 HOTP）
+│       │   ├── storage.ts        # localStorage 仓储 + 双格式导入导出 + 墓碑
 │       │   ├── vault-crypto.ts   # 整包加解密、密钥派生、逐条合并
 │       │   └── sync.ts           # 注册/登录、密文上传下载、凭据存取
 │       ├── composables/
@@ -177,8 +177,14 @@ web-2fa/                          # 仓库根
 
 ## 8. 备份与恢复
 
-- **应用内备份**：「导出备份」把账户列表导出为 JSON（`{version, exportedAt, accounts}`）；「导入」按 `id` 去重合并，同 `id` 不覆盖。
-- **同步密码**：不会包含在账户备份 JSON 中，需要用户另行离线保存。
+「导入」与「导出备份」均为带倒三角的分裂按钮：主按钮按默认 JSON 格式执行，点击倒三角可在两种格式间切换。
+
+| 格式 | 导出 | 导入 | 去重方式 |
+|---|---|---|---|
+| JSON 备份（`.json`） | `{version, exportedAt, accounts}`，含账户 ID 与全部元数据 | `parseAccounts()` 容错解析 | 按 `id` 去重 |
+| otpauth 链接列表（`.txt`） | 每行一条 `otpauth://totp/...` URI（`buildOtpAuthUri()`），兼容 Google Authenticator 等常见验证器导出 | 逐行 `parseOtpAuthUri()` + Base32 校验，跳过空行、注释与无效行 | 按 `issuer\|label\|secret` 去重，重复导入同一文本不会产生重复账户 |
+
+- **同步密码**：不会包含在任一导出格式中，需要用户另行离线保存。
 - 由于密码只存本机，清除浏览器数据后即使远端密文仍在，也无法解密——因此界面有常驻高亮警示，并提供「导出备份」快捷入口。
 
 ## 9. Cloudflare Pages 部署变体

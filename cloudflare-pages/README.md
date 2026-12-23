@@ -10,7 +10,7 @@
 
 | 部分 | 复用情况 |
 |---|---|
-| `../frontend/src/**` | **整体复制复用**。TOTP、Base32、otpauth 解析、二维码解码、整包加解密、逐条合并、UI 组件均未改动 |
+| `../frontend/src/**` | **整体复制复用**。TOTP、Base32、otpauth 解析/生成、二维码解码、双格式导入导出、整包加解密、逐条合并、UI 组件均未改动 |
 | `sync.config.json` | 构建时默认服务地址配置，默认留空（同源当前 Pages 站点，无需额外配置） |
 | `vite.config.ts` | 读取 `sync.config.json`（支持 `VITE_SYNC_SERVICE_URL` 覆盖），构建时注入 `__DEFAULT_SERVICE_URL__` |
 | `src/lib/sync.ts` | 在此基础上适配：服务地址留空时使用 `/api/...` 同源相对路径，并导出 `defaultServiceUrl()` / `currentOrigin()` |

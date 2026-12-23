@@ -1,8 +1,18 @@
 import type { Account } from '../types';
 import { base32Decode } from './base32.ts';
+import { buildOtpAuthUri, parseOtpAuthUri } from './otpauth.ts';
 
 const STORAGE_KEY = 'web2fa.accounts.v1';
 const TOMBSTONE_KEY = 'web2fa.tombstones.v1';
+
+/** 导入/导出可选格式：json = 本应用完整备份；otpauth = 每行一条 otpauth://totp 链接 */
+export type ImportExportFormat = 'json' | 'otpauth';
+
+export interface ExportFile {
+  content: string;
+  filename: string;
+  mime: string;
+}
 
 export interface Tombstone {
   id: string;
@@ -110,6 +120,60 @@ export function exportBackup(accounts: Account[]): string {
 
 export function importBackup(json: string): Account[] {
   return parseAccounts(JSON.parse(json));
+}
+
+/** 导出为 otpauth://totp 链接列表，兼容 Google Authenticator 等常见验证器的文本格式 */
+export function exportOtpauthList(accounts: Account[]): string {
+  return `${accounts.map(buildOtpAuthUri).join('\n')}\n`;
+}
+
+/** 逐行解析 otpauth 链接列表；跳过空行、注释与无效行 */
+export function importOtpauthList(text: string): Account[] {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const accounts: Account[] = [];
+  const now = Date.now();
+  let skipped = 0;
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    try {
+      const draft = parseOtpAuthUri(line);
+      const secret = draft.secret.replace(/[\s-]/g, '').replace(/=+$/, '');
+      base32Decode(secret);
+      accounts.push({ ...draft, secret, id: createId(), createdAt: now, updatedAt: now });
+    } catch {
+      skipped += 1;
+    }
+  }
+
+  if (accounts.length === 0 && skipped > 0) {
+    throw new Error('未找到有效的 otpauth://totp 链接，请检查文件内容');
+  }
+  if (skipped > 0) console.warn(`[web-2fa] 导入时跳过 ${skipped} 行无效内容`);
+  return accounts;
+}
+
+/** 按所选格式生成导出内容与建议文件名 */
+export function buildExport(accounts: Account[], format: ImportExportFormat): ExportFile {
+  const date = new Date().toISOString().slice(0, 10);
+  if (format === 'otpauth') {
+    return {
+      content: exportOtpauthList(accounts),
+      filename: `web-2fa-otpauth-${date}.txt`,
+      mime: 'text/plain;charset=utf-8',
+    };
+  }
+  return {
+    content: exportBackup(accounts),
+    filename: `web-2fa-backup-${date}.json`,
+    mime: 'application/json;charset=utf-8',
+  };
+}
+
+/** 按所选格式解析导入文件内容 */
+export function parseImport(text: string, format: ImportExportFormat): Account[] {
+  return format === 'otpauth' ? importOtpauthList(text) : importBackup(text);
 }
 
 export function createId(): string {

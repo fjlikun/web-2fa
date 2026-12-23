@@ -1,4 +1,4 @@
-import type { AccountDraft, TotpAlgorithm } from '../types';
+import type { Account, AccountDraft, TotpAlgorithm } from '../types';
 
 const ALGORITHMS: Record<string, TotpAlgorithm> = {
   SHA1: 'SHA-1',
@@ -65,4 +65,24 @@ export function parseOtpAuthUri(uri: string): AccountDraft {
     digits: boundedInt(url.searchParams.get('digits'), 6, 6, 10),
     period: boundedInt(url.searchParams.get('period'), 30, 1, 120),
   };
+}
+
+/** 把账户序列化为 otpauth://totp URI（Key Uri Format，可被其他验证器导入） */
+export function buildOtpAuthUri(
+  account: Pick<Account, 'issuer' | 'label' | 'secret' | 'algorithm' | 'digits' | 'period'>,
+): string {
+  const issuer = account.issuer.trim();
+  const label = account.label.trim();
+  const encodedLabel = issuer
+    ? `${encodeURIComponent(issuer)}:${encodeURIComponent(label)}`
+    : encodeURIComponent(label);
+  const secret = account.secret.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase();
+
+  const params = [`secret=${encodeURIComponent(secret)}`];
+  if (issuer) params.push(`issuer=${encodeURIComponent(issuer)}`);
+  if (account.algorithm !== 'SHA-1') params.push(`algorithm=${account.algorithm.replace(/-/g, '')}`);
+  if (account.digits !== 6) params.push(`digits=${account.digits}`);
+  if (account.period !== 30) params.push(`period=${account.period}`);
+
+  return `otpauth://totp/${encodedLabel}?${params.join('&')}`;
 }
