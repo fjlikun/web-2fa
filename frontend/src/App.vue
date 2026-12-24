@@ -4,6 +4,7 @@ import AccountCard from './components/AccountCard.vue';
 import AddAccountDialog from './components/AddAccountDialog.vue';
 import SyncConfigDialog from './components/SyncConfigDialog.vue';
 import { useNow } from './composables/useNow';
+import { filterAccounts } from './lib/filter';
 import type { UserCredentials } from './lib/vault-crypto';
 import { decryptVault, encryptVault, mergeVaults, type VaultPlaintext } from './lib/vault-crypto';
 import {
@@ -56,6 +57,9 @@ function schedulePush() {
 watch([accounts, tombstones], schedulePush, { deep: true });
 
 const sortedAccounts = computed(() => [...accounts.value].sort((a, b) => a.createdAt - b.createdAt));
+const searchQuery = ref('');
+const hasFilter = computed(() => searchQuery.value.trim().length > 0);
+const filteredAccounts = computed(() => filterAccounts(sortedAccounts.value, searchQuery.value));
 
 function showToast(message: string) {
   toast.value = message;
@@ -209,7 +213,12 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function onDocumentKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') closeMenus();
+  if (event.key !== 'Escape') return;
+  if (openMenu.value) {
+    closeMenus();
+  } else if (searchQuery.value && !dialogOpen.value && !configOpen.value) {
+    searchQuery.value = '';
+  }
 }
 
 function handleExport(format: ImportExportFormat = 'json') {
@@ -371,16 +380,43 @@ onUnmounted(() => {
     </div>
 
     <template v-if="sortedAccounts.length > 0">
-      <h2 class="section-title">我的账户 <span>{{ sortedAccounts.length }} 个</span></h2>
-      <div class="account-grid">
+      <div class="section-bar">
+        <h2 class="section-title">
+          我的账户
+          <span>{{ hasFilter ? `${filteredAccounts.length} / ${sortedAccounts.length}` : sortedAccounts.length }} 个</span>
+        </h2>
+        <div class="search-box">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="筛选服务名称或账户名称…"
+            aria-label="筛选服务名称或账户名称"
+          />
+          <button v-if="searchQuery" type="button" class="search-clear" title="清空筛选" @click="searchQuery = ''">×</button>
+        </div>
+      </div>
+      <div v-if="filteredAccounts.length > 0" class="account-grid">
         <AccountCard
-          v-for="account in sortedAccounts"
+          v-for="account in filteredAccounts"
           :key="account.id"
           :account="account"
           :now="now"
           @remove="removeAccount"
           @edit="openEdit"
         />
+      </div>
+      <div v-else class="empty empty-filter">
+        <div class="empty-icon">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+          </svg>
+        </div>
+        <h2>没有匹配的账户</h2>
+        <p>未找到包含「{{ searchQuery.trim() }}」的服务名称或账户名称</p>
+        <button class="btn btn-primary" @click="searchQuery = ''">清空筛选</button>
       </div>
     </template>
 
