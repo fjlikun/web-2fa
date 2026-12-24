@@ -11,8 +11,11 @@ import {
   authenticate,
   clearCredentials,
   fetchVault,
+  loadAutoSync,
   loadCredentials,
+  loadLoginAt,
   pushVault,
+  saveAutoSync,
   saveCredentials,
 } from './lib/sync';
 import {
@@ -39,22 +42,39 @@ let toastTimer: number | undefined;
 
 type SyncStatus = 'off' | 'ok' | 'syncing' | 'error';
 const credentials = ref<UserCredentials | null>(loadCredentials());
+const loginAt = ref<number | null>(loadLoginAt());
+const autoSync = ref(loadAutoSync());
 const syncStatus = ref<SyncStatus>(credentials.value ? 'ok' : 'off');
 const syncNote = ref('');
 
-// 本地列表始终落盘；启用同步后任何变更都延迟上传整包密文
+// 本地列表始终落盘；开启自动同步且已登录时，变更延迟触发完整同步
 watch(accounts, (list) => saveAccounts(list), { deep: true });
 watch(tombstones, (list) => saveTombstones(list), { deep: true });
 
 let pushTimer: number | undefined;
+function cancelScheduledPush() {
+  if (pushTimer !== undefined) {
+    window.clearTimeout(pushTimer);
+    pushTimer = undefined;
+  }
+}
 function schedulePush() {
-  if (!credentials.value) return;
-  if (pushTimer !== undefined) window.clearTimeout(pushTimer);
+  if (!credentials.value || !autoSync.value) return;
+  cancelScheduledPush();
   pushTimer = window.setTimeout(() => {
-    void pushLocal();
+    pushTimer = undefined;
+    void syncNow(true);
   }, 600);
 }
 watch([accounts, tombstones], schedulePush, { deep: true });
+watch(autoSync, (enabled) => {
+  saveAutoSync(enabled);
+  if (!enabled) {
+    cancelScheduledPush();
+    return;
+  }
+  if (credentials.value) void syncNow(true);
+});
 
 const sortedAccounts = computed(() => [...accounts.value].sort((a, b) => a.createdAt - b.createdAt));
 const searchQuery = ref('');
@@ -90,8 +110,10 @@ async function pushLocal() {
 }
 
 /** 拉取整包 → 解密 → 解密后逐条按 updatedAt 对比合并 → 回写本地并推送合并结果 */
+let syncInFlight = false;
 async function syncNow(silent = false) {
-  if (!credentials.value) return;
+  if (!credentials.value || syncInFlight) return;
+  syncInFlight = true;
   syncStatus.value = 'syncing';
   syncNote.value = '正在同步…';
   try {
@@ -117,7 +139,19 @@ async function syncNow(silent = false) {
     if (!silent) showToast('同步完成');
   } catch (error) {
     markSyncError(error);
+  } finally {
+    syncInFlight = false;
   }
+}
+
+/** 主页面「上云」按钮：手动执行一次完整同步；未登录时引导配置 */
+async function manualSync() {
+  if (!credentials.value) {
+    showToast('请先配置同步账号');
+    configOpen.value = true;
+    return;
+  }
+  await syncNow(false);
 }
 
 async function saveConfig(creds: UserCredentials) {
@@ -125,7 +159,9 @@ async function saveConfig(creds: UserCredentials) {
   syncNote.value = '正在连接服务…';
   try {
     const result = await authenticate(creds);
+    cancelScheduledPush();
     saveCredentials(creds);
+    loginAt.value = loadLoginAt();
     credentials.value = creds;
     configOpen.value = false;
     showToast(result.created ? '账号已注册，正在同步' : '登录成功，正在同步');
@@ -136,13 +172,15 @@ async function saveConfig(creds: UserCredentials) {
 }
 
 function clearConfig() {
-  if (!window.confirm('清除配置会删除本机密码，远端密文将无法解密。确定继续吗？')) return;
+  if (!window.confirm('退出登录会删除本机保存的同步密码，远端密文将无法解密。确定继续吗？')) return;
+  cancelScheduledPush();
   clearCredentials();
   credentials.value = null;
+  loginAt.value = null;
   syncStatus.value = 'off';
   syncNote.value = '';
   configOpen.value = false;
-  showToast('已清除同步配置，本地账户保留');
+  showToast('已退出登录，本地账户保留');
 }
 
 function openAdd() {
@@ -271,7 +309,7 @@ async function handleImport(event: Event) {
 onMounted(() => {
   document.addEventListener('click', onDocumentClick);
   document.addEventListener('keydown', onDocumentKeydown);
-  if (credentials.value) void syncNow(true);
+  if (credentials.value && autoSync.value) void syncNow(true);
 });
 
 onUnmounted(() => {
@@ -302,6 +340,22 @@ onUnmounted(() => {
           </svg>
           同步配置
           <span class="sync-indicator" :class="`is-${syncStatus}`" />
+        </button>
+        <button
+          type="button"
+          class="btn sync-now-btn"
+          :class="{ 'is-spinning': syncStatus === 'syncing' }"
+          :disabled="syncStatus === 'syncing'"
+          aria-label="立即同步到服务器"
+          :title="credentials ? `立即同步到服务器（${syncNote || '已登录'}）` : '未登录，点击先配置同步账号'"
+          @click="manualSync"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
         </button>
         <div class="split-btn">
           <button type="button" class="btn split-main" title="默认导入 JSON 备份；点击右侧倒三角切换格式" @click="startImport('json')">
@@ -440,6 +494,9 @@ onUnmounted(() => {
   <SyncConfigDialog
     v-if="configOpen"
     :config="credentials"
+    :login-at="loginAt"
+    :auto-sync="autoSync"
+    @update:auto-sync="autoSync = $event"
     @save="saveConfig"
     @clear="clearConfig"
     @close="configOpen = false"

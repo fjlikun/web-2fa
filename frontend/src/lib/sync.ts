@@ -2,6 +2,34 @@ import type { UserCredentials, EncryptedVault } from './vault-crypto';
 import { deriveApiHash, normalizedUsername } from './vault-crypto';
 
 const CONFIG_KEY = 'web2fa.sync.config';
+const AUTO_SYNC_KEY = 'web2fa.sync.auto-sync';
+
+/** 读取自动同步开关；未设置时默认开启 */
+export function loadAutoSync(): boolean {
+  try {
+    return localStorage.getItem(AUTO_SYNC_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveAutoSync(enabled: boolean): void {
+  localStorage.setItem(AUTO_SYNC_KEY, String(enabled));
+}
+
+/** 读取本机记录的登录时间；兼容旧版不含该字段的配置 */
+export function loadLoginAt(): number | null {
+  try {
+    const raw = localStorage.getItem(CONFIG_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const value = (parsed as Record<string, unknown>).loggedInAt;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface AuthResult {
   /** true 表示用户名不存在，已自动注册；false 表示密码校验通过已登录 */
@@ -44,9 +72,9 @@ export function loadCredentials(): UserCredentials | null {
   }
 }
 
-/** 密码按用户要求保存在本机 localStorage，绝不同步到服务端 */
+/** 密码与登录时间按用户要求保存在本机 localStorage，绝不同步到服务端 */
 export function saveCredentials(credentials: UserCredentials): void {
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(credentials));
+  localStorage.setItem(CONFIG_KEY, JSON.stringify({ ...credentials, loggedInAt: Date.now() }));
 }
 
 export function clearCredentials(): void {
